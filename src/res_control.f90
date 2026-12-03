@@ -199,9 +199,19 @@
 
           ihru = res_ob(jres)%seep_hru(ireceiver)%hru_id
 
-          !! Store current reservoir geometry for this mapped HRU.
-          call set_reservoir_backwater_level(ihru, &
-            water_surface_depth_mm, reservoir_bottom_depth_mm)
+          !! Disable backwater for the numerical no-weir reservoir.
+          !! Principal storage is in m3 and surface area in ha.
+          if (res_ob(jres)%pvol <= 0.01 .and. &
+              res_ob(jres)%psa <= 1.e-6) then
+
+            call set_reservoir_backwater_level(ihru, 0., 0.)
+
+          else
+
+            call set_reservoir_backwater_level(ihru, &
+              water_surface_depth_mm, reservoir_bottom_depth_mm)
+
+          end if
 
           total_contact_length_m = total_contact_length_m + &
             res_ob(jres)%seep_hru(ireceiver)%contact_length_m
