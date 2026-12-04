@@ -12,7 +12,8 @@
         store_reservoir_seepage_in_hru, &
         contacted_soil_saturation, &
         soil_moisture_seepage_factor, &
-        set_reservoir_backwater_level
+        set_reservoir_backwater_level, &
+        apply_reservoir_stage_geometry
       
       implicit none
 
@@ -47,6 +48,7 @@
       real :: principal_water_depth_m
       real :: water_surface_depth_mm
       real :: reservoir_bottom_depth_mm
+      logical :: numerical_no_weir
       real, dimension(:), allocatable :: offered_by_receiver_m3
       real, dimension(:), allocatable :: accepted_by_receiver_m3
       real, dimension(:), allocatable :: raw_offer_by_receiver_m3
@@ -188,6 +190,22 @@
               (current_area_ha * 10000.)
           end if
 
+          !! Identify the numerical no-weir reservoir.
+          numerical_no_weir = &
+            res_ob(jres)%pvol <= 0.01 .and. &
+            res_ob(jres)%psa <= 1.e-6
+
+          !! Replace the original effective-depth approximation
+          !! if a reservoir-specific geometry is configured.
+          if (.not. numerical_no_weir) then
+
+            call apply_reservoir_stage_geometry(jres, &
+              size(res_ob), res_ob(jres)%pvol, &
+              storage_before_seep_m3, principal_water_depth_m, &
+              current_water_depth_m, reservoir_bottom_depth_mm)
+
+          end if
+
           water_surface_depth_mm = reservoir_bottom_depth_mm - &
             1000. * max(0., current_water_depth_m)
 
@@ -199,9 +217,18 @@
 
           ihru = res_ob(jres)%seep_hru(ireceiver)%hru_id
 
-          !! Store current reservoir geometry for this mapped HRU.
-          call set_reservoir_backwater_level(ihru, &
-            water_surface_depth_mm, reservoir_bottom_depth_mm)
+          !! Store reservoir geometry for lateral drainage.
+          !! Disable backwater in the numerical no-weir scenario.
+          if (numerical_no_weir) then
+
+            call set_reservoir_backwater_level(ihru, 0., 0.)
+
+          else
+
+            call set_reservoir_backwater_level(ihru, &
+              water_surface_depth_mm, reservoir_bottom_depth_mm)
+
+          end if
 
           total_contact_length_m = total_contact_length_m + &
             res_ob(jres)%seep_hru(ireceiver)%contact_length_m
