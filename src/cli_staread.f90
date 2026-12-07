@@ -22,6 +22,7 @@
     inquire (file=in_cli%weat_sta, exist=i_exist)
     if (.not. i_exist .or. in_cli%weat_sta == "null") then
         allocate (wst(0:1))
+        wst%weat%phubase0 = 0.
         allocate (wst_n(0:0))
     else
         do
@@ -41,6 +42,7 @@
             db_mx%wst = imax
             
             allocate (wst(imax))
+            wst%weat%phubase0 = 0.
             allocate (wst_n(imax))
             do iwst = 1, db_mx%wst
               allocate (wst(iwst)%weat%ts(time%step))
