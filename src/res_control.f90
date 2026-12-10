@@ -12,7 +12,8 @@
         store_reservoir_seepage_in_hru, &
         contacted_soil_saturation, &
         soil_moisture_seepage_factor, &
-        set_reservoir_backwater_level, &
+        set_reservoir_backwater_level
+      use reservoir_geometry_module, only: &
         apply_reservoir_stage_geometry, &
         apply_reservoir_surface_area
       

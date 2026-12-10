@@ -7,7 +7,7 @@
       use constituent_mass_module
       use pesticide_data_module
       use water_body_module
-      use reservoir_seepage_module, only: &
+      use reservoir_geometry_module, only: &
         apply_reservoir_surface_area
       
       implicit none
