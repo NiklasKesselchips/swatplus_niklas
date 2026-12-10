@@ -239,6 +239,53 @@
       end function stage_storage_depth
 
 
+      subroutine apply_reservoir_surface_area(jres, nres, &
+        pvol_m3, psa_ha, storage_m3, area_ha)
+
+      integer, intent(in) :: jres, nres
+
+      real, intent(in) :: pvol_m3
+      real, intent(in) :: psa_ha
+      real, intent(in) :: storage_m3
+      real, intent(inout) :: area_ha
+
+      real(geom_dp) :: a, b, c
+      real(geom_dp) :: discriminant
+
+      !! Preserve the numerical no-weir configuration.
+      if (pvol_m3 <= 0.01 .and. psa_ha <= 1.e-6) return
+
+      !! Load reservoir-specific geometry only once.
+      call read_reservoir_geometry(nres)
+
+      !! Retain standard SWAT+ area for unconfigured reservoirs.
+      if (.not. stage_geometry(jres)%configured) return
+
+      !! No water surface when the reservoir is empty.
+      if (storage_m3 <= 0.) then
+        area_ha = 0.
+        return
+      end if
+
+      a = stage_geometry(jres)%a
+      b = stage_geometry(jres)%b
+      c = stage_geometry(jres)%c
+
+      !! Surface area derived from dV/dh.
+      discriminant = b*b + &
+        4._geom_dp*a*(real(storage_m3, geom_dp)-c)
+
+      if (discriminant < 0._geom_dp) then
+        error stop 'Invalid reservoir surface area'
+      end if
+
+      !! Convert horizontal surface area from m2 to ha.
+      area_ha = real(sqrt(discriminant)/10000._geom_dp)
+
+      end subroutine apply_reservoir_surface_area
+
+
+
       subroutine apply_reservoir_stage_geometry(jres, nres, &
         pvol_m3, storage_m3, principal_depth_m, &
         current_depth_m, bottom_depth_mm)

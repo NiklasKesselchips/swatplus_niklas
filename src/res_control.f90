@@ -13,7 +13,8 @@
         contacted_soil_saturation, &
         soil_moisture_seepage_factor, &
         set_reservoir_backwater_level, &
-        apply_reservoir_stage_geometry
+        apply_reservoir_stage_geometry, &
+        apply_reservoir_surface_area
       
       implicit none
 
@@ -182,6 +183,12 @@
             current_area_ha = res_ob(jres)%br1 * &
               storage_before_seep_m3 ** res_ob(jres)%br2
           end if
+
+          !! Geometry-derived surface area.
+          call apply_reservoir_surface_area(jres, &
+            size(res_ob), res_ob(jres)%pvol, &
+            res_ob(jres)%psa, storage_before_seep_m3, &
+            current_area_ha)
 
           current_water_depth_m = 0.
 
@@ -396,6 +403,12 @@
         else
           res_wat_d(jres)%area_ha = 0.
         end if
+
+        !! Update surface area from prescribed geometry.
+        call apply_reservoir_surface_area(jres, &
+          size(res_ob), res_ob(jres)%pvol, &
+          res_ob(jres)%psa, res(jres)%flo, &
+          res_wat_d(jres)%area_ha)
 
         !! subtract sediment leaving from reservoir
         res(jres)%sed = res(jres)%sed - ht2%sed

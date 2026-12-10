@@ -7,6 +7,8 @@
       use constituent_mass_module
       use pesticide_data_module
       use water_body_module
+      use reservoir_seepage_module, only: &
+        apply_reservoir_surface_area
       
       implicit none
       
@@ -99,6 +101,12 @@
         
         !! calculate initial surface area       
         res_wat_d(ires)%area_ha = res_ob(ires)%br1 * res(ires)%flo ** res_ob(ires)%br2
+
+        !! Use geometry-derived surface area where configured.
+        call apply_reservoir_surface_area(ires, &
+          size(res_ob), res_ob(ires)%pvol, &
+          res_ob(ires)%psa, res(ires)%flo, &
+          res_wat_d(ires)%area_ha)
 
       end do
       close(105)
