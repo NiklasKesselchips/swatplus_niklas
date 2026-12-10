@@ -8,6 +8,8 @@
       use hydrograph_module
       use conditional_module
       use water_body_module
+      use reservoir_geometry_module, only: &
+        apply_reservoir_surface_area
       
       implicit none
 
@@ -95,6 +97,12 @@
         else
           res_wat_d(jres)%area_ha = 0.
         end if
+
+        !! Use geometry-derived surface area.
+        call apply_reservoir_surface_area(jres, &
+          size(res_ob), res_ob(jres)%pvol, &
+          res_ob(jres)%psa, res(jres)%flo, &
+          res_wat_d(jres)%area_ha)
 
         !! subtract sediment leaving from reservoir
         res(jres)%sed = res(jres)%sed - ht2%sed
