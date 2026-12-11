@@ -46,6 +46,7 @@
       real :: reservoir_loss_m3
       real :: balance_error_m3
       real :: current_area_ha
+      real :: seepage_area_ha
       real :: current_water_depth_m
       real :: principal_water_depth_m
       real :: water_surface_depth_mm
@@ -99,7 +100,6 @@
         
       !! calculate water balance for day
       res_wat_d(jres)%evap = 10. * res_hyd(ihyd)%evrsv * wst(iwst)%weat%pet * res_wat_d(jres)%area_ha
-      res_wat_d(jres)%seep = 240. * res_hyd(ihyd)%k * res_wat_d(jres)%area_ha
       res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * res_wat_d(jres)%area_ha
 
       !! add precip to reservoir storage
@@ -119,6 +119,18 @@
         res(jres)%flo = 0.
       end if
       
+      !! Calculate potential seepage using current storage.
+      !! Retain original area for unconfigured and no-weir reservoirs.
+      seepage_area_ha = res_wat_d(jres)%area_ha
+
+      call apply_reservoir_surface_area(jres, &
+        size(res_ob), res_ob(jres)%pvol, &
+        res_ob(jres)%psa, res(jres)%flo, &
+        seepage_area_ha)
+
+      res_wat_d(jres)%seep = 240. * &
+        res_hyd(ihyd)%k * seepage_area_ha
+
       !! Route reservoir seepage to mapped HRU soils. Reservoirs without
       !! receiving HRUs retain the standard SWAT+ seepage behavior.
       if (res_ob(jres)%n_seep_hru > 0) then
