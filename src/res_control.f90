@@ -13,6 +13,8 @@
       
       implicit none
 
+      real :: seepage_area_ha
+
       integer :: ii                   !none          |counter 
       integer :: jres                 !none          |reservoir number
       integer :: idat                 !              |
@@ -64,7 +66,6 @@
         
       !! calculate water balance for day
       res_wat_d(jres)%evap = 10. * res_hyd(ihyd)%evrsv * wst(iwst)%weat%pet * res_wat_d(jres)%area_ha
-      res_wat_d(jres)%seep = 240. * res_hyd(ihyd)%k * res_wat_d(jres)%area_ha
       res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * res_wat_d(jres)%area_ha
 
       !! add precip to reservoir storage
@@ -84,6 +85,18 @@
         res(jres)%flo = 0.
       end if
       
+      !! Calculate potential seepage using current storage.
+      !! Retain original area for unconfigured and no-weir reservoirs.
+      seepage_area_ha = res_wat_d(jres)%area_ha
+
+      call apply_reservoir_surface_area(jres, &
+        size(res_ob), res_ob(jres)%pvol, &
+        res_ob(jres)%psa, res(jres)%flo, &
+        seepage_area_ha)
+
+      res_wat_d(jres)%seep = 240. * &
+        res_hyd(ihyd)%k * seepage_area_ha
+
       !! subtract seepage from reservoir storage
       res(jres)%flo = res(jres)%flo - res_wat_d(jres)%seep
       if (res(jres)%flo < 0.) then
