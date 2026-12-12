@@ -20,6 +20,26 @@
       type(reservoir_stage_geometry), allocatable, save, private :: stage_geometry(:)
       logical, save, private :: stage_geometry_loaded = .false.
 
+      public :: is_free_drainage
+      public :: free_drainage_hydraulics
+
+      type, private :: free_drainage_geometry
+        logical :: configured = .false.
+        real :: length_m = 0.
+        real :: width_m = 0.
+        real :: side_slope = 0.
+        real :: bed_slope = 0.
+        real :: manning_n = 0.
+        real :: bottom_mm = 0.
+        real :: wet_hours = 24.
+      end type free_drainage_geometry
+
+      type(free_drainage_geometry), allocatable, save, private :: &
+        drainage_geometry(:)
+
+      logical, save, private :: drainage_loaded = .false.
+
+
       contains
 
       subroutine read_reservoir_geometry(nres)
@@ -216,5 +236,179 @@
         1000. * principal_depth_m
 
       end subroutine apply_reservoir_stage_geometry
+
+      subroutine read_free_drainage_geometry(nres)
+
+        use, intrinsic :: iso_fortran_env, only : iostat_end
+        use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+
+        integer, intent(in) :: nres
+        integer :: iu, ios, rid
+        logical :: exists
+        character(len=512) :: line
+        real :: l, b, z, slope, n, bottom, hours
+
+        if (drainage_loaded) return
+
+        allocate(drainage_geometry(nres))
+
+        inquire(file='ditch_free_drainage.dat', exist=exists)
+
+        if (.not. exists) then
+          drainage_loaded = .true.
+          return
+        end if
+
+        open(newunit=iu, file='ditch_free_drainage.dat', &
+          status='old', action='read', iostat=ios)
+
+        if (ios /= 0) error stop 'Cannot open free drainage file'
+
+        do
+
+          read(iu, '(A)', iostat=ios) line
+
+          if (ios == iostat_end) exit
+          if (ios /= 0) error stop 'Error reading free drainage file'
+
+          line = adjustl(line)
+
+          if (len_trim(line) == 0) cycle
+          if (line(1:1) == '#') cycle
+
+          read(line, *, iostat=ios) rid, l, b, z, slope, n, &
+            bottom, hours
+
+          if (ios /= 0) error stop 'Invalid free drainage row'
+
+          if (rid < 1 .or. rid > nres) then
+            error stop 'Invalid free drainage reservoir ID'
+          end if
+
+          if (drainage_geometry(rid)%configured) then
+            error stop 'Duplicate free drainage reservoir ID'
+          end if
+
+          if (.not. all(ieee_is_finite( &
+              [l,b,z,slope,n,bottom,hours]))) then
+            error stop 'Non-finite free drainage parameter'
+          end if
+
+          if (l <= 0. .or. b <= 0. .or. z < 0. .or. &
+              slope <= 0. .or. n <= 0. .or. bottom <= 0. .or. &
+              hours <= 0. .or. hours > 24.) then
+            error stop 'Invalid free drainage geometry'
+          end if
+
+          drainage_geometry(rid)%configured = .true.
+          drainage_geometry(rid)%length_m = l
+          drainage_geometry(rid)%width_m = b
+          drainage_geometry(rid)%side_slope = z
+          drainage_geometry(rid)%bed_slope = slope
+          drainage_geometry(rid)%manning_n = n
+          drainage_geometry(rid)%bottom_mm = bottom
+          drainage_geometry(rid)%wet_hours = hours
+
+          write(*,*) 'Free drainage configured for reservoir:', rid
+
+        end do
+
+        close(iu)
+        drainage_loaded = .true.
+
+      end subroutine read_free_drainage_geometry
+
+
+      logical function is_free_drainage(jres,nres) result(active)
+
+        integer, intent(in) :: jres, nres
+
+        call read_free_drainage_geometry(nres)
+
+        active = drainage_geometry(jres)%configured
+
+      end function is_free_drainage
+
+
+      subroutine free_drainage_hydraulics(jres,nres, &
+          available_m3,depth_m,area_ha,surface_mm,bottom_mm,hours)
+
+        integer, intent(in) :: jres,nres
+        real, intent(in) :: available_m3
+
+        real, intent(out) :: depth_m,area_ha
+        real, intent(out) :: surface_mm,bottom_mm,hours
+
+        real :: q, qtest, lo, hi, h
+        real :: a, perimeter, radius
+        real :: l, b, z, slope, n
+        integer :: iter
+
+        call read_free_drainage_geometry(nres)
+
+        if (.not. drainage_geometry(jres)%configured) then
+          error stop 'Reservoir not configured for free drainage'
+        end if
+
+        l = drainage_geometry(jres)%length_m
+        b = drainage_geometry(jres)%width_m
+        z = drainage_geometry(jres)%side_slope
+        slope = drainage_geometry(jres)%bed_slope
+        n = drainage_geometry(jres)%manning_n
+
+        hours = drainage_geometry(jres)%wet_hours
+        bottom_mm = drainage_geometry(jres)%bottom_mm
+
+        depth_m = 0.
+        area_ha = 0.
+        surface_mm = bottom_mm
+
+        if (available_m3 <= 0.) return
+
+        q = available_m3 / (hours * 3600.)
+
+        !! Solve Manning equation by bisection.
+        lo = 0.
+        hi = bottom_mm / 1000.
+
+        !! Check maximum in-bank conveyance.
+        a = hi * (b + z * hi)
+        perimeter = b + 2. * hi * sqrt(1. + z*z)
+        radius = a / perimeter
+
+        qtest = a * radius**(2./3.) * sqrt(slope) / n
+
+        if (q > qtest) then
+          error stop 'Free drainage: bankfull discharge exceeded'
+        end if
+
+        do iter = 1, 60
+
+          h = 0.5 * (lo + hi)
+
+          a = h * (b + z*h)
+          perimeter = b + 2.*h*sqrt(1.+z*z)
+          radius = a / perimeter
+
+          qtest = a * radius**(2./3.) * sqrt(slope) / n
+
+          if (qtest < q) then
+            lo = h
+          else
+            hi = h
+          end if
+
+        end do
+
+        depth_m = 0.5 * (lo + hi)
+
+        !! Horizontal water-surface area, consistent with
+        !! existing reservoir seepage-area convention.
+        area_ha = l * (b + 2.*z*depth_m) / 10000.
+
+        surface_mm = max(0.,bottom_mm - 1000.*depth_m)
+
+      end subroutine free_drainage_hydraulics
+
 
       end module reservoir_geometry_module
