@@ -253,7 +253,7 @@
         do ly = 1, soil(ihru)%nly
           profile_sw = profile_sw + soil(ihru)%phys(ly)%st
         end do
-        if (wtdn /= 0 .or. soil(ihru)%phys(2)%tmp <= 0.) return
+        if (wtdn /= 0) return
         fc = soil(ihru)%sumfc
         ul = soil(ihru)%sumul
         denom = max(0.9*ul, 1.1*fc) - fc
