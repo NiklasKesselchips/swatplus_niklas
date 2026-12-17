@@ -1,5 +1,6 @@
       subroutine re_initialize
-    
+      use reservoir_seepage_module, only: reset_directional_backwater
+
       use hru_module, only : hru, hru_init, bss
       use soil_module
       use plant_module
@@ -9,7 +10,7 @@
       use hru_lte_module
       use sd_channel_module
       use aquifer_module
-      
+
       implicit none
 
       !! re-initialize all hru parameters
@@ -22,25 +23,26 @@
         pl_mass = pl_mass_init
         wet = wet_om_init
         bss = 0.
+        call reset_directional_backwater()
       end if
-      
+
       !! re-initialize hru_lte parameters
       if (sp_ob%hru_lte > 0) then
         hlt = hlt_init
       end if
-      
+
       !! re-initialize channel lte storage and dimensions
       if (sp_ob%chandeg > 0) then
         sd_ch = sdch_init
         ch_stor = ch_om_water_init
         fp_stor = fp_om_water_init
       end if
-      
+
       !! re-initialize reservoir storage
       if (sp_ob%res > 0) then
         res = res_om_init
       end if
-      
+
       !! re-initialize aquifer storage
       if (sp_ob%aqu > 0) then
         aqu_om_init = aqu_om_init

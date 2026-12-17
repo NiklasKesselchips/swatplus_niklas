@@ -1,7 +1,7 @@
       subroutine res_control (jres)
-      
+
       use basin_module
-      use reservoir_data_module 
+      use reservoir_data_module
       use time_module
       use reservoir_module
       use climate_module
@@ -12,14 +12,14 @@
         store_reservoir_seepage_in_hru, &
         contacted_soil_saturation, &
         soil_moisture_seepage_factor, &
-        set_reservoir_backwater_level
+        set_reservoir_backwater_level, reservoir_elevation_offset_mm
       use reservoir_geometry_module, only: &
         apply_reservoir_stage_geometry, &
         apply_reservoir_surface_area
-      
+
       implicit none
 
-      integer :: ii                   !none          |counter 
+      integer :: ii                   !none          |counter
       integer :: jres                 !none          |reservoir number
       integer :: idat                 !              |
       integer :: ihyd                 !none          |counter
@@ -51,27 +51,30 @@
       real :: principal_water_depth_m
       real :: water_surface_depth_mm
       real :: reservoir_bottom_depth_mm
+      real :: final_area_ha, final_depth_m, final_bottom_mm, final_surface_mm
+      real :: receiver_offset_mm
       logical :: numerical_no_weir
       real, dimension(:), allocatable :: offered_by_receiver_m3
       real, dimension(:), allocatable :: accepted_by_receiver_m3
       real, dimension(:), allocatable :: raw_offer_by_receiver_m3
       real, dimension(:), allocatable :: saturation_by_receiver
       real, dimension(:), allocatable :: seep_factor_by_receiver
+      real, dimension(:), allocatable :: offset_by_receiver_mm
       integer, save :: seep_route_unit = -1
       logical, save :: seep_route_initialized = .false.
 
       iob = res_ob(jres)%ob
       iwst = ob(iob)%wst
-      
+
       !! adjust precip and temperature for elevation using lapse rates
       w = wst(iwst)%weat
       if (bsn_cc%lapse == 1) call cli_lapse
       wst(iwst)%weat = w
-      
+
       !! set water body pointer to res
       wbody => res(jres)
       wbody_wb => res_wat_d(jres)
-      
+
       ht1 = ob(icmd)%hin    !! set incoming flow
       ht2 = resz            !! zero outgoing flow
 
@@ -97,7 +100,7 @@
 	      !call res_hourly
         endif
 
-        
+
       !! calculate water balance for day
       res_wat_d(jres)%evap = 10. * res_hyd(ihyd)%evrsv * wst(iwst)%weat%pet * res_wat_d(jres)%area_ha
       res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * res_wat_d(jres)%area_ha
@@ -118,7 +121,7 @@
         res_wat_d(jres)%evap = res_wat_d(jres)%evap + res(jres)%flo
         res(jres)%flo = 0.
       end if
-      
+
       !! Calculate potential seepage using current storage.
       !! Retain original area for unconfigured and no-weir reservoirs.
       seepage_area_ha = res_wat_d(jres)%area_ha
@@ -157,6 +160,8 @@
         allocate(raw_offer_by_receiver_m3(res_ob(jres)%n_seep_hru))
         allocate(saturation_by_receiver(res_ob(jres)%n_seep_hru))
         allocate(seep_factor_by_receiver(res_ob(jres)%n_seep_hru))
+        allocate(offset_by_receiver_mm(res_ob(jres)%n_seep_hru))
+        offset_by_receiver_mm=0.
 
         offered_by_receiver_m3 = 0.
         accepted_by_receiver_m3 = 0.
@@ -229,26 +234,20 @@
           water_surface_depth_mm = reservoir_bottom_depth_mm - &
             1000. * max(0., current_water_depth_m)
 
-          water_surface_depth_mm = max(0., &
-            min(reservoir_bottom_depth_mm, water_surface_depth_mm))
+          !! Preserve signed elevations; intersect with layers in the soil routines.
+          if (numerical_no_weir) then
+            water_surface_depth_mm = max(0., min(reservoir_bottom_depth_mm, water_surface_depth_mm))
+          else
+            do ireceiver=1,res_ob(jres)%n_seep_hru
+              ihru=res_ob(jres)%seep_hru(ireceiver)%hru_id
+              offset_by_receiver_mm(ireceiver)=reservoir_elevation_offset_mm(ihru)
+            end do
+          end if
 
         total_contact_length_m = 0.
         do ireceiver = 1, res_ob(jres)%n_seep_hru
 
           ihru = res_ob(jres)%seep_hru(ireceiver)%hru_id
-
-          !! Store reservoir geometry for lateral drainage.
-          !! Disable backwater in the numerical no-weir scenario.
-          if (numerical_no_weir) then
-
-            call set_reservoir_backwater_level(ihru, 0., 0.)
-
-          else
-
-            call set_reservoir_backwater_level(ihru, &
-              water_surface_depth_mm, reservoir_bottom_depth_mm)
-
-          end if
 
           total_contact_length_m = total_contact_length_m + &
             res_ob(jres)%seep_hru(ireceiver)%contact_length_m
@@ -268,8 +267,8 @@
 
               saturation_by_receiver(ireceiver) = &
                 contacted_soil_saturation(ihru, &
-                  water_surface_depth_mm, &
-                  reservoir_bottom_depth_mm)
+                  water_surface_depth_mm + offset_by_receiver_mm(ireceiver), &
+                  reservoir_bottom_depth_mm + offset_by_receiver_mm(ireceiver))
 
               seep_factor_by_receiver(ireceiver) = &
                 soil_moisture_seepage_factor( &
@@ -318,8 +317,8 @@
               offered_by_receiver_m3(ireceiver) = offered_m3
 
               accepted_m3 = store_reservoir_seepage_in_hru( &
-                  ihru, offered_m3, water_surface_depth_mm, &
-                  reservoir_bottom_depth_mm)
+                  ihru, offered_m3, water_surface_depth_mm + offset_by_receiver_mm(ireceiver), &
+                  reservoir_bottom_depth_mm + offset_by_receiver_mm(ireceiver))
 
               accepted_by_receiver_m3(ireceiver) = accepted_m3
 
@@ -350,6 +349,35 @@
         res_wat_d(jres)%seep = accepted_total_m3
         res(jres)%flo = max(0., res(jres)%flo - accepted_total_m3)
 
+        !! Cache the FINAL daily reservoir stage for subsequent HRU routing.
+        !! Keep the pre-seepage wetted interval for seepage diagnostics.
+        final_area_ha = 0.
+        final_depth_m = 0.
+        final_bottom_mm = reservoir_bottom_depth_mm
+        final_surface_mm = final_bottom_mm
+        !! Ignore sub-millilitre numerical residues for the backwater boundary only.
+        if (.not. numerical_no_weir .and. res(jres)%flo > 1.e-6) then
+          if (res_ob(jres)%br1 > 0.) then
+            final_area_ha = res_ob(jres)%br1 * res(jres)%flo ** res_ob(jres)%br2
+          end if
+          call apply_reservoir_surface_area(jres, size(res_ob), res_ob(jres)%pvol, &
+            res_ob(jres)%psa, res(jres)%flo, final_area_ha)
+          if (final_area_ha > 1.e-12) final_depth_m = res(jres)%flo / (final_area_ha * 10000.)
+          call apply_reservoir_stage_geometry(jres, size(res_ob), res_ob(jres)%pvol, &
+            res(jres)%flo, principal_water_depth_m, final_depth_m, final_bottom_mm)
+          final_surface_mm = final_bottom_mm - 1000.*max(0.,final_depth_m)
+        end if
+        do ireceiver = 1, res_ob(jres)%n_seep_hru
+          ihru = res_ob(jres)%seep_hru(ireceiver)%hru_id
+          if (numerical_no_weir) then
+            call set_reservoir_backwater_level(ihru, 0., 0.)
+          else
+            receiver_offset_mm=offset_by_receiver_mm(ireceiver)
+            call set_reservoir_backwater_level(ihru, final_surface_mm + receiver_offset_mm, &
+              final_bottom_mm + receiver_offset_mm)
+          end if
+        end do
+
         !! Mass-balance check for reservoir-to-HRU seepage routing.
         reservoir_loss_m3 = storage_before_seep_m3 - res(jres)%flo
         balance_error_m3 = reservoir_loss_m3 - accepted_total_m3
@@ -372,8 +400,8 @@
             res(jres)%flo, &
             reservoir_loss_m3, &
               balance_error_m3, &
-              water_surface_depth_mm, &
-              reservoir_bottom_depth_mm, &
+              water_surface_depth_mm + offset_by_receiver_mm(ireceiver), &
+              reservoir_bottom_depth_mm + offset_by_receiver_mm(ireceiver), &
               saturation_by_receiver(ireceiver), &
               seep_factor_by_receiver(ireceiver)
 
@@ -386,6 +414,7 @@
         deallocate(raw_offer_by_receiver_m3)
         deallocate(saturation_by_receiver)
         deallocate(seep_factor_by_receiver)
+        deallocate(offset_by_receiver_mm)
 
         if (available_seep_m3 > 1.0 .and. seep_diag_count < 20) then
           write(*,'(a,i0,a,es16.8,a,es16.8,a,es16.8,a,es16.8,a,es16.8)') &
@@ -427,7 +456,7 @@
         res(jres)%sed = res(jres)%sed - ht2%sed
         res(jres)%sil = res(jres)%sil - ht2%sil
         res(jres)%cla = res(jres)%cla - ht2%cla
-          
+
         !! perform reservoir nutrient balance
         inut = res_dat(idat)%nut
         call res_nutrient (jres, inut, iob)
@@ -446,15 +475,15 @@
 
         !! set inflow and outflow variables for reservoir_output
         if (time%yrs > pco%nyskip) then
-          res_in_d(jres) = ht1 
+          res_in_d(jres) = ht1
           res_out_d(jres) = ht2
           !res_in_d(jres)%flo = res_in_d(jres)%flo / 10000.          !m^3 -> ha-m
           !res_out_d(jres)%flo = res_out_d(jres)%flo / 10000.        !m^3 -> ha-m
           !res_wat_d(jres)%evap = res_wat_d(jres)%evap / 10000.      !m^3 -> ha-m
           !res_wat_d(jres)%seep = res_wat_d(jres)%seep / 10000.      !m^3 -> ha-m
           !res_wat_d(jres)%precip = res_wat_d(jres)%precip / 10000.  !m^3 -> ha-m
-        end if             
-        
+        end if
+
       else
         !! reservoir has not been constructed yet
         ob(icmd)%hd(1) = ob(icmd)%hin

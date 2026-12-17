@@ -9,7 +9,7 @@
 !!    ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~
 !!    ihru         |none          |HRU number
 !!    slsoil(:)    |m             |slope length for lateral subsurface flow
-!!    sw_excess    |mm H2O        |amount of water in soil that exceeds field 
+!!    sw_excess    |mm H2O        |amount of water in soil that exceeds field
 !!                                |capacity (gravity drained water)
 !!    tdrain(:)    |hrs           |time to drain soil to field capacity
 !!    ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~
@@ -34,10 +34,10 @@
       use septic_data_module
       use hru_module, only : hru, ihru, bz_perc, i_sep, isep, latlyr, lyrtile, sepday, sw_excess
       use soil_module
-      use reservoir_seepage_module, only : reservoir_latq_backwater_factor
-      
+      use reservoir_seepage_module, only : reservoir_latq_backwater_factor, directional_latq
+
       implicit none
-      
+
       integer, intent (in) :: ly1     !none          |soil layer number
       integer :: j                    !none          |HRU number
       real :: yy                      !mm            |depth to top of soil layer
@@ -69,13 +69,13 @@
         else
           latlyr = hru(j)%hyd%latq_co * ho * soil(j)%phys(ly1)%k * hru(j)%topo%slope / hru(j)%topo%lat_len * .024
         end if
-        
-      if (latlyr < 0.) latlyr = 0. 
+
+      if (latlyr < 0.) latlyr = 0.
       if (latlyr > sw_excess) latlyr = sw_excess
 
       soil(j)%phys(ly1)%hk = (soil(j)%phys(ly1)%ul - soil(j)%phys(ly1)%fc) / soil(j)%phys(ly1)%k
 
-      !! septic changes 1/28/09 
+      !! septic changes 1/28/09
       if (ly1 == i_sep(j)) then
          if (sep(isep)%opt  == 1) then !active system
            sol_k_sep = soil(j)%phys(ly1)%k * (soil(j)%phys(ly1)%st - soil(j)%phys(ly1)%fc) /     &
@@ -83,25 +83,25 @@
            sol_k_sep = Max(1.e-6, sol_k_sep)
            sol_k_sep = Min(soil(j)%phys(ly1)%k, sol_k_sep)
            soil(j)%phys(ly1)%hk = (soil(j)%phys(ly1)%hk - soil(j)%phys(ly1)%fc) / sol_k_sep
-         
+
          elseif (sep(isep)%opt  == 2) then !failing system
            soil(j)%phys(ly1)%hk = 1.e10
          endif
-      endif 
+      endif
       !!  septic changes 1/28/09
-      
+
       soil(j)%phys(ly1)%hk = Max(2., soil(j)%phys(ly1)%hk)
 
       !! compute seepage to the next layer
       sepday = (soil(j)%phys(ly1)%st - soil(j)%phys(ly1)%fc) * (1. - Exp(-24. / soil(j)%phys(ly1)%hk))
       sepday = Max(0., sepday)
-      
+
       !! limit maximum seepage from biozone layer below potential perc amount
 	  if(ly1 == i_sep(j).and.sep(isep)%opt ==1) then
 	    sepday = min(sepday,sol_k_sep *24.)
 	    bz_perc(j) = sepday
 	  end if
-      
+
       !! switched to linear relationship for dep_imp and seepage
       if (ly1 == soil(j)%nly) then
         sepday = sepday * hru(j)%hyd%perco_lim
@@ -124,7 +124,7 @@
       !! The blocked water remains in the soil layer because
       !! latlyr is reduced before swr_percmain subtracts it.
       backwater_factor = reservoir_latq_backwater_factor(j, ly1)
-      latlyr = latlyr * backwater_factor
+      call directional_latq(j, backwater_factor, latlyr)
 
       return
       end subroutine swr_percmicro

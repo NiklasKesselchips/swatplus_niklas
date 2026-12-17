@@ -1,5 +1,5 @@
       subroutine swr_substor
-      
+
 !!    ~ ~ ~ PURPOSE ~ ~ ~
 !!    this subroutine stores and lags lateral soil flow and nitrate
 
@@ -34,20 +34,24 @@
 !!    ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~
 !!    ~ ~ ~ ~ ~ ~ END SPECIFICATIONS ~ ~ ~ ~ ~ ~
 
+      use reservoir_seepage_module, only: lag_directional_backwater
       use pesticide_data_module
       use hru_module, only : hru, ihru, latq, latno3, qtile, bss, tileno3
       use constituent_mass_module
       use output_ls_pesticide_module
-      
-      implicit none      
-      
+
+      implicit none
+
       integer :: j           !none          |HRU number
       integer :: k           !none          |counter
-      integer :: icmd        !              |  
-      integer :: ipst_db     !              |  
+      integer :: icmd        !              |
+      integer :: ipst_db     !              |
 
+
+      real :: generated_latq
 
       j = ihru
+      generated_latq=latq(j)
 
       bss(1,j) = bss(1,j) + latq(j)
       bss(2,j) = bss(2,j) + latno3(j)
@@ -67,6 +71,7 @@
       if (qtile < 1.e-6) qtile = 0.
       if (tileno3(j) < 1.e-6) tileno3(j) = 0.
 
+      call lag_directional_backwater(j,bss(1,j),latq(j),generated_latq)
       bss(1,j) = bss(1,j) - latq(j)
       bss(2,j) = bss(2,j) - latno3(j)
       bss(3,j) = bss(3,j) - qtile

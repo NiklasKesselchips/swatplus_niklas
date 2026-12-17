@@ -1,5 +1,5 @@
       subroutine swr_percmain
-      
+
 !!    ~ ~ ~ PURPOSE ~ ~ ~
 !!    this subroutine is the master soil percolation component.
 
@@ -12,12 +12,12 @@
 !!	  c			  |none		     |a factor used to convert airvol to wtd
 !!    dg          |mm            |soil layer thickness in HRU
 !!    new water table depth  equations   01/2009
-!!    latq(:)     |mm H2O        |total lateral flow in soil profile for the 
+!!    latq(:)     |mm H2O        |total lateral flow in soil profile for the
 !!                               |day in HRU
 !!    lyrtile     |mm H2O        |drainage tile flow in soil layer for day
 !!    new water table depth  equations   01/2009
-!!	  ne_p		  |mm/hr         |effective porosity in HRU for all soil profile layers 
-!!	  ne_w		  |mm/hr         |effective porosity in HRU for soil layers above wtd 
+!!	  ne_p		  |mm/hr         |effective porosity in HRU for all soil profile layers
+!!	  ne_w		  |mm/hr         |effective porosity in HRU for soil layers above wtd
 !!    new water table depth  equations   01/2009
 !!    qtile       |mm H2O        |drainage tile flow in soil profile for the day
 !!    sepday      |mm H2O        |micropore percolation from soil layer
@@ -40,12 +40,15 @@
       use hydrograph_module
       use gwflow_module, only : hru_gwtran,gw_transfer_flag,gw_transport_flag !rtb gwflow
       use basin_module
-      
+      use time_module, only: time
+      use reservoir_seepage_module, only: prepare_profile_backwater, &
+        hru_res_water_surface_mm, hru_res_bottom_depth_mm, start_directional_backwater, mapped_backwater_hru
+
       implicit none
-      
+
       integer :: j           !none       |HRU number
       integer :: j1          !none       |counter
-      real :: slug           !           | 
+      real :: slug           !           |
       real :: sep_left       !           |
       real :: por_air        !           |
       real :: d              !           |
@@ -54,9 +57,32 @@
       real :: wat            !mm H2O     |shallow water table depth below the soil surface to up to impervious layer
       real :: sw_del         !           |
       real :: wt_del         !           |
-      real :: sumqtile       !           | 
-    
+      real :: sumqtile       !           |
+
+      real :: bw_sw, bw_depth, bw_ratio, bw_surface, bw_bottom
+      logical :: bw_valid
+      logical, save :: bw_diag_open = .false.
+      integer, save :: bw_diag_unit
+
       j = ihru
+      call start_directional_backwater(j)
+      !! Freeze the storage-based estimate before this invocation routes water.
+      call prepare_profile_backwater(j, bsn_cc%wtdn, bw_sw, bw_depth, bw_ratio, bw_valid)
+      if (mapped_backwater_hru(j)) then
+        bw_surface = 0.
+        bw_bottom = 0.
+        if (allocated(hru_res_water_surface_mm) .and. allocated(hru_res_bottom_depth_mm)) then
+          bw_surface = hru_res_water_surface_mm(j)
+          bw_bottom = hru_res_bottom_depth_mm(j)
+        end if
+        if (.not. bw_diag_open) then
+          open(newunit=bw_diag_unit, file='head_backwater_diagnostic.txt', status='replace', action='write')
+          write(bw_diag_unit,'(a)') 'yr mon day hru valid sw_mm wt_depth_mm surface_mm bottom_mm deep_ratio'
+          bw_diag_open = .true.
+        end if
+        write(bw_diag_unit,'(5(i0,1x),5(es18.10,1x))') time%yrc, time%mo, time%day_mo, j, &
+          merge(1,0,bw_valid), bw_sw, bw_depth, bw_surface, bw_bottom, bw_ratio
+      end if
 
       !rtb gwflow: add groundwater transferred to soil profile
       if(gw_transfer_flag.eq.1) then
@@ -65,15 +91,15 @@
           gwtranq(j) = gwtranq(j) + hru_gwtran(j,j1) !HRU total
         enddo
       endif
-      
+
 
       !! initialize water entering first soil layer
       !! ht1%flo is infiltration from overland flow routing
       sepday = inflpcp + irrig(j)%applied + ht1%flo
       hru(j)%water_seep = 0.
 
-      !! calculate crack flow 
-      if (bsn_cc%crk == 1) then 
+      !! calculate crack flow
+      if (bsn_cc%crk == 1) then
 	    call swr_percmacro
 	    sepday = sepday - sepcrktot
 	  endif
@@ -88,9 +114,9 @@
       do j1 = 1, soil(j)%nly
         !! add water moving into soil layer from overlying layer
         soil(j)%phys(j1)%st = soil(j)%phys(j1)%st + sepday
-        
+
  	  !! septic tank inflow to biozone layer  J.Jeong
-	  ! STE added to the biozone layer if soil temp is above zero. 
+	  ! STE added to the biozone layer if soil temp is above zero.
 	  if (j1 == i_sep(j) .and. soil(j)%phys(j1)%tmp > 0. .and.          &
               sep(isep)%opt  /= 0) then
 		soil(j)%phys(j1)%st = soil(j)%phys(j1)%st + qstemm(j)  ! in mm
@@ -132,7 +158,7 @@
       do j1 = 1, soil(j)%nly
         call swr_satexcess(j1)
       end do
-      
+
       !! update soil profile water
       soil(j)%sw = 0.
       do j1 = 1, soil(j)%nly
@@ -174,7 +200,7 @@
 	      end do
         end if
         !! drainmod wt_shall equations   10/23/2006
-        
+
         if (hru(j)%tiledrain > 0) then
         if (hru(j)%lumv%sdr_dep > 0.) then
           if (wt_shall <= d) then
@@ -183,11 +209,11 @@
             !! Start Daniel"s tile equations modifications  01/2006
             if (bsn_cc%tdrn == 1) then
               !! drainmod tile equations
-              call swr_drains           !! compute tile flow using drainmod tile equations 
-            else                        
-              call swr_origtile(d)      !! compute tile flow using existing tile equations 
+              call swr_drains           !! compute tile flow using drainmod tile equations
+            else
+              call swr_origtile(d)      !! compute tile flow using existing tile equations
 	          if(qtile < 0.) qtile = 0.
-            end if 
+            end if
           end if
         end if
         end if

@@ -1,7 +1,8 @@
       subroutine zero0
 
 !!    ~ ~ ~ PURPOSE ~ ~ ~
-!!    this subroutine initializes the values for some of the arrays 
+!!    this subroutine initializes the values for some of the arrays
+      use reservoir_seepage_module, only: reset_directional_backwater
 
       use hru_module, only : brt,bss,canstor,cn2,cumei, urb_abstinit, rateinf_prev,   &
        cumeira,cumrai,cumrt,dormhr,filterw,grz_days,  &
@@ -13,16 +14,16 @@
 
       integer :: iop                      !none               !counter
       real :: pltnfr                      !kg N/kg biomass    |nitrogen uptake parameter normal fraction
-                                          !                   |of N in crop biomass at emergence 
+                                          !                   |of N in crop biomass at emergence
       real :: pltpfr                      !kg P/kg biomass    |phosphorus uptake parameter normal
                                           !                   |fraction of P in crop biomass at emergence
       real :: ranrns                      !mm                 |random roughness of a given tillage operation
-      
+
       !! Green and Ampt storages for urban runoff
       urb_abstinit = 0.
       rateinf_prev = 0.
-      
-!    Drainmod tile equations  01/2006 
+
+!    Drainmod tile equations  01/2006
       cumeira = 0.
       cumei = 0.
       cumrai = 0.
@@ -31,6 +32,7 @@
 !    Drainmod tile equations  01/2006
       brt = 0.
       bss = 0.
+        call reset_directional_backwater()
       canstor = 0.
 
 !!    Initialization by balaji
@@ -61,9 +63,9 @@
 !    Drainmod tile equations  01/2006
       sed_con = 0.
       sepcrk = 0.
-!    Drainmod tile equations  01/2006 
+!    Drainmod tile equations  01/2006
       stmaxd = 0.
-!    Drainmod tile equations  01/2006 
+!    Drainmod tile equations  01/2006
 
 !!   added for Srini in output.mgt nitrogen and phosphorus nutrients per JGA by gsm 9/8/2011
       sol_sumsolp = 0.
@@ -71,6 +73,6 @@
       solp_con = 0.
       wt_shall = 0.
       yr_skip = 0
-    
+
       return
       end

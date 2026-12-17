@@ -1,8 +1,8 @@
       subroutine command
-      
+
 !!    ~ ~ ~ PURPOSE ~ ~ ~
 !!    for every day of simulation, this subroutine steps through the command
-!!    lines in the watershed configuration (.fig) file. Depending on the 
+!!    lines in the watershed configuration (.fig) file. Depending on the
 !!    command code on the .fig file line, a command loop is accessed
 !!    ~ ~ ~ SUBROUTINES/FUNCTIONS CALLED ~ ~ ~
 !!    SWAT: subbasin, route, routres, transfer, recmon
@@ -11,6 +11,7 @@
 !!    ~ ~ ~ ~ ~ ~ END SPECIFICATIONS ~ ~ ~ ~ ~ ~
 
       use time_module
+      use reservoir_seepage_module, only: directional_fraction
       use hydrograph_module
       use ru_module
       use channel_module
@@ -26,12 +27,12 @@
       use maximum_data_module
       use output_landscape_module, only : hnb_d
       use gwflow_module
-      
+
       implicit none
 
       real, dimension(time%step) :: hyd_flo     !flow hydrograph
       integer :: in                   !              |
-      integer :: ielem                !              |  
+      integer :: ielem                !              |
       integer :: iob                  !              |
       integer :: kk                   !none          |counter
       integer :: iday                 !              |
@@ -49,6 +50,7 @@
       integer :: ob_num               !              |
       real :: conv                    !              |
       real :: frac_in                 !              |
+      real :: latfrac, latdelta
       integer :: ts1,ts2
       integer dum,i_count                    !rtb gwflow
       integer :: i_mfl,i_chan,i_hyd,chan_num !rtb gwflow; counter
@@ -75,8 +77,8 @@
             if (ob(icmd)%day_cur > ob(icmd)%day_max) ob(icmd)%day_cur = 1
           end if
         end if
-        
-        
+
+
         !sum all receiving hydrographs
         !if (ob(icmd)%rcv_tot > 0) then
           ob(icmd)%hin = hz
@@ -93,14 +95,16 @@
           if (time%step > 0) ob(icmd)%tsin = 0.
           ob(icmd)%peakrate = 0.
           hyd_flo = 0.
-          
+
           if (ob(icmd)%rcv_tot > 0) then
           do in = 1, ob(icmd)%rcv_tot
             iob = ob(icmd)%obj_in(in)
             ihyd = ob(icmd)%ihtyp_in(in)
             frac_in = ob(icmd)%frac_in(in)
+            latfrac=directional_fraction(iob,icmd,ob(icmd)%htyp_in(in),frac_in)
+            latdelta=latfrac-frac_in
             ob(icmd)%peakrate = ob(iob)%peakrate
-            
+
             ! if object is not an hru, need ht1, don't need %hin_sur and %hin_lat
             ! don't have to check if it's in an ru - only hru's can be routed over
             if (ob(icmd)%typ == "hru" .or. ob(icmd)%typ == "hru_lte") then
@@ -113,12 +117,12 @@
                   obcs(icmd)%hin_sur = obcs(icmd)%hin_sur + frac_in * obcs(iob)%hd(3)
                 end if
                 ! add to lateral soil runon
-                ob(icmd)%hin_lat = ob(icmd)%hin_lat + frac_in * ob(iob)%hd(4)
+                ob(icmd)%hin_lat = ob(icmd)%hin_lat + latfrac * ob(iob)%hd(4)
                 if (cs_db%num_tot > 0) then
-                  obcs(icmd)%hin_lat = obcs(icmd)%hin_lat + frac_in * obcs(iob)%hd(4)
+                  obcs(icmd)%hin_lat = obcs(icmd)%hin_lat + latfrac * obcs(iob)%hd(4)
                 end if
               else
-                ! if hyd in is not a total hyd from an hru or ru -> add the specified hyd typ 
+                ! if hyd in is not a total hyd from an hru or ru -> add the specified hyd typ
                 select case (ob(icmd)%htyp_in(in))
                 case ("tot")   ! total flow
                   ob(icmd)%hin_sur = ob(icmd)%hin_sur + frac_in * ob(iob)%hd(ihyd)
@@ -133,10 +137,10 @@
                     obcs(icmd)%hin_sur = obcs(icmd)%hin_sur + frac_in * obcs(iob)%hd(ihyd)
                   end if
                 case ("lat")   ! lateral soil flow
-                  ob(icmd)%hin_lat = ob(icmd)%hin_lat + frac_in * ob(iob)%hd(ihyd)
+                  ob(icmd)%hin_lat = ob(icmd)%hin_lat + latfrac * ob(iob)%hd(ihyd)
                   !add constituents
                   if (cs_db%num_tot > 0) then
-                    obcs(icmd)%hin_lat = obcs(icmd)%hin_lat + frac_in * obcs(iob)%hd(ihyd)
+                    obcs(icmd)%hin_lat = obcs(icmd)%hin_lat + latfrac * obcs(iob)%hd(ihyd)
                   end if
                 case ("til")   ! tile flow
                   ob(icmd)%hin_til = ob(icmd)%hin_til + frac_in * ob(iob)%hd(ihyd)
@@ -152,16 +156,17 @@
                   end if
                 end select
               end if
-              
+
             else
               ! all objects other than hru's
               ! fraction of organics
               ht1 = frac_in * ob(iob)%hd(ihyd)
+              if (latdelta /= 0.) ht1=ht1+latdelta*ob(iob)%hd(4)
               ob(icmd)%hin = ob(icmd)%hin + ht1
 
               !rtb hydrograph separation
               hdsep1%flo_surq = frac_in * (ob(iob)%hdsep%flo_surq)
-              hdsep1%flo_latq = frac_in * (ob(iob)%hdsep%flo_latq)
+              hdsep1%flo_latq = latfrac * (ob(iob)%hdsep%flo_latq)
               hdsep1%flo_gwsw = frac_in * (ob(iob)%hdsep%flo_gwsw)
               hdsep1%flo_swgw = frac_in * (ob(iob)%hdsep%flo_swgw)
               hdsep1%flo_satex = frac_in * (ob(iob)%hdsep%flo_satex)
@@ -174,16 +179,17 @@
               ob(icmd)%hdsep_in%flo_satex = ob(icmd)%hdsep_in%flo_satex + hdsep1%flo_satex
               ob(icmd)%hdsep_in%flo_satexsw = ob(icmd)%hdsep_in%flo_satexsw + hdsep1%flo_satexsw
               ob(icmd)%hdsep_in%flo_tile = ob(icmd)%hdsep_in%flo_tile + hdsep1%flo_tile
-              
+
               ! fraction of constituents
               if (cs_db%num_tot > 0) then
                 hcs1 = frac_in * obcs(iob)%hd(ihyd)
+                if (latdelta /= 0.) hcs1=hcs1+latdelta*obcs(iob)%hd(4)
                 obcs(icmd)%hin = obcs(icmd)%hin + hcs1
               end if
               ob(icmd)%hin_d(in) = ht1        !for hydrograph output
               obcs(icmd)%hcsin_d(in) = hcs1   !for constituent hydrograph output
             end if
-            
+
             !sum subdaily inflow hydrographs
             if (time%step > 0) then
               iday = ob(iob)%day_cur
@@ -218,12 +224,13 @@
                   hyd_flo(:) = ob(iob)%hd(1)%flo / time%step
                 end if
               end select
-                
+
               !! multiply inflow hyd by the fraction of incoming
               hyd_flo = frac_in * hyd_flo
+              if (latdelta /= 0.) hyd_flo=hyd_flo+latdelta*ob(iob)%hd(4)%flo/time%step
               !! add flow hydrographs for each incoming object
               ob(icmd)%tsin = ob(icmd)%tsin + hyd_flo
-              
+
             end if
 
           end do    ! in = 1, ob(icmd)%rcv_tot
@@ -246,17 +253,17 @@
 
         ! select the next command type
         select case (ob(icmd)%typ)
-            
+
           case ("hru")   ! hru
             ihru = ob(icmd)%num
             call hru_control
             if (ob(icmd)%rcv_tot > 0) call hyddep_output
-                      
+
           case ("hru_lte")   ! hru_lte
             isd = ob(icmd)%num
             call hru_lte_control (isd)
             !if (ob(icmd)%rcv_tot > 0) call hyddep_output
-            
+
           case ("ru")   ! subbasin
             iru = ob(icmd)%num
             call ru_control
@@ -268,12 +275,12 @@
               icmd = icmd + 1
             enddo
             icmd = icmd - 1
-            
+
           case ("aqu")   ! aquifer
             if (ob(icmd)%dfn_tot == 0) then   !1-D use old bf recession
               call aqu_1d_control
             end if
-          
+
           case ("chan")   ! channel
             jrch = ob(icmd)%num
             jrchq = ob(icmd)%props2
@@ -285,8 +292,8 @@
             ires = ob(icmd)%num
             if (ob(icmd)%rcv_tot > 0) then
               call res_control (ires)
-            end if 
-              
+            end if
+
           case ("recall")   ! recall hydrograph
             irec = ob(icmd)%num
             select case (recall(irec)%typ)
@@ -296,13 +303,13 @@
                 ob(icmd)%hyd_flo(ob(icmd)%day_cur,:) = recall(irec)%hyd_flo(ts1:ts2,time%yrs)
                 ob(icmd)%hd(1) = recall(irec)%hd(time%day,time%yrs)
               case (1)    !daily
-                if (time%yrc >= recall(irec)%start_yr .and. time%yrc <= recall(irec)%end_yr) then 
+                if (time%yrc >= recall(irec)%start_yr .and. time%yrc <= recall(irec)%end_yr) then
                     ob(icmd)%hd(1) = recall(irec)%hd(time%day,time%yrs)
                 else
                     ob(icmd)%hd(1) = hz
                 end if
               case (2)    !monthly
-                if (time%yrc >= recall(irec)%start_yr .and. time%yrc <= recall(irec)%end_yr) then 
+                if (time%yrc >= recall(irec)%start_yr .and. time%yrc <= recall(irec)%end_yr) then
                     ob(icmd)%hd(1) = recall(irec)%hd(time%mo,time%yrs)
                 else
                     ob(icmd)%hd(1) = hz
@@ -316,7 +323,7 @@
               case (4)    !average annual
                 ob(icmd)%hd(1) = recall(irec)%hd(1,1)
               end select
-              
+
               rec_d(irec) = ob(icmd)%hd(1)
 
               if (cs_db%num_tot > 0) then
@@ -326,16 +333,16 @@
           !case ("exco")   ! export coefficient hyds are set at start
 
           case ("dr")   ! delivery ratios
-            ob(icmd)%hd(1) = ob(icmd)%hin ** dr(ob(icmd)%props) ! ** is an intrinsic function to multiply 
+            ob(icmd)%hd(1) = ob(icmd)%hin ** dr(ob(icmd)%props) ! ** is an intrinsic function to multiply
             if (cs_db%num_tot > 0) then
               idr = ob(iob)%props
-              
+
               call constit_hyd_mult (icmd, idr)
             end if
-            
+
           case ("outlet")  !outlet
             ob(icmd)%hd(1) = ob(icmd)%hin
-              
+
           case ("chandeg")  !swatdeg channel
             isdch = ob(icmd)%num
             isd_chsur = ob(icmd)%props2
@@ -348,7 +355,7 @@
             else
                 !! artificial channel - length=0 - no transformations
                 ob(icmd)%hd(1) = ob(icmd)%hin
-                
+
                 ch_in_d(isdch) = ht1                        !set inflow om hydrograph
                 chsd_d(isdch)%flo_in = ht1%flo / 86400.     !flow for morphology output
                 ch_in_d(isdch)%flo = ht1%flo / 86400.       !flow for om output
@@ -356,7 +363,7 @@
                 ch_out_d(isdch)%flo = ht1%flo / 86400.      !m3 -> m3/s
                 !! output channel morphology
                 chsd_d(isdch)%flo = ht1%flo / 86400.        !adjust if overbank flooding is moved to landscape
-                chsd_d(isdch)%peakr = 0. 
+                chsd_d(isdch)%peakr = 0.
                 chsd_d(isdch)%sed_in = ob(icmd)%hin%sed
                 chsd_d(isdch)%sed_out = ob(icmd)%hin%sed
                 chsd_d(isdch)%washld = 0.
@@ -375,28 +382,32 @@
                   obcs(icmd)%hd(1) = obcs(icmd)%hin
                 end if
             end if
-            
+
           end select
         if (pco%fdcout == "y" .and. ob(icmd)%typ == "chandeg") call flow_dur_curve
-        
+
         !print all outflow hydrographs
         if (ob(icmd)%src_tot > 0) then
           do iout = 1, ob(icmd)%src_tot
             ihtyp = ob(icmd)%ihtyp_out(iout)
             ht1 = ob(icmd)%frac_out(iout) * ob(icmd)%hd(ihtyp)
+            latfrac=directional_fraction(icmd,ob(icmd)%obj_out(iout),ob(icmd)%htyp_out(iout),ob(icmd)%frac_out(iout))
+            latdelta=latfrac-ob(icmd)%frac_out(iout)
+            if (latdelta /= 0.) ht1=ht1+latdelta*ob(icmd)%hd(4)
             call hydout_output (iout)
             if (cs_db%num_tot > 0) then
               ! hcs1 is the daily constituent hyd to be printed
               hcs1 =  ob(icmd)%frac_out(iout) * obcs(icmd)%hd(ihtyp)
+              if (latdelta /= 0.) hcs1=hcs1+latdelta*obcs(icmd)%hd(4)
             end if
           end do
         end if
-  
+
         !set the next command
         icmd = ob(icmd)%cmd_next
-        
+
       end do
-      
+
       !! Daily layer-resolved soil moisture output after all objects
       !! have been routed, including reservoir-to-HRU seepage.
       if (.not. soil_layer_output_initialized) then
@@ -438,29 +449,29 @@
         wro(iwro)%demand = 0.
         do iob = 1, wro(iwro)%num_objs
           ob_num = wro(iwro)%field(iob)%ob_num
-          wro(iwro)%demand = irrig(ob_num)%demand + wro(iwro)%demand   
+          wro(iwro)%demand = irrig(ob_num)%demand + wro(iwro)%demand
         end do
       end do
-    
+
       !! print all output files
       if (time%yrs > pco%nyskip) then  ! .and. time%step == 0) then
         call obj_output
-        
+
         !! print water allocation output
         do iwro =1, db_mx%wallo_db
           call water_allocation_output (iwro)
         end do
-        
+
         do isd = 1, sp_ob%hru_lte
           call hru_lte_output (isd)
         end do
-        
+
         do ihru = 1, sp_ob%hru
           call hru_output (ihru)
           if (hru(ihru)%dbs%surf_stor > 0) then
             call wetland_output(ihru)
           end if
-          if (cs_db%num_tot > 0) then 
+          if (cs_db%num_tot > 0) then
             call hru_pesticide_output (ihru)
             call hru_pathogen_output (ihru)
           end if
@@ -469,48 +480,48 @@
           do ihyd = 1, 5
             ob(icmd)%hd_aa(ihyd) = ob(icmd)%hd_aa(ihyd) + ob(icmd)%hd(ihyd)
           end do
-        end do        
-        
+        end do
+
         do iaq = 1, sp_ob%aqu
           call aquifer_output (iaq)
-          if (cs_db%num_tot > 0) then 
+          if (cs_db%num_tot > 0) then
             call aqu_pesticide_output (iaq)
-          end if       
+          end if
         end do
-        
+
         do jrch = 1, sp_ob%chan
           call channel_output (jrch)
         end do
-                
+
         do jrch = 1, sp_ob%chandeg
           call sd_chanmorph_output (jrch)
           call sd_channel_output (jrch)
-          if (cs_db%num_tot > 0) then 
-            call cha_pesticide_output (jrch)   
+          if (cs_db%num_tot > 0) then
+            call cha_pesticide_output (jrch)
             !call ch_pathogen_output (jrch)
-          end if         
+          end if
         end do
 
         do j = 1, sp_ob%res
           call reservoir_output(j)
-         if (cs_db%num_tot > 0) then 
+         if (cs_db%num_tot > 0) then
             call res_pesticide_output (j)
             !call res_pathogen_output (j)
-          end if       
-        end do 
-        
+          end if
+        end do
+
         do j = 1, sp_ob%ru
           call ru_output(j)
         end do
-        
+
         do j = 1, sp_ob%recall
           call recall_output (j)
         end do
 
         call hydin_output   !if all output is no, then don"t call
         !call hcsin_output  gives allocate error
-        if (sp_ob%chandeg > 0 .and. cs_db%num_pests > 0) call basin_ch_pest_output  
-        if (sp_ob%res > 0 .and. cs_db%num_pests > 0) call basin_res_pest_output     
+        if (sp_ob%chandeg > 0 .and. cs_db%num_pests > 0) call basin_ch_pest_output
+        if (sp_ob%res > 0 .and. cs_db%num_pests > 0) call basin_res_pest_output
         if (sp_ob%hru > 0 .and. cs_db%num_pests > 0) call basin_ls_pest_output
         if (sp_ob%aqu > 0 .and. cs_db%num_pests > 0) call basin_aqu_pest_output
         if (db_mx%lsu_elem > 0) call basin_output
@@ -530,7 +541,7 @@
         !call region_recall_output
       end if
 
-      
+
       !rtb hydrograph separation
       !write out hydrograph components for selected channels
       if (gwflow_flag == 1) then
@@ -556,13 +567,13 @@
         ob(icmd)%hdsep_in%flo_swgw = 0.
         ob(icmd)%hdsep_in%flo_satex = 0.
         ob(icmd)%hdsep_in%flo_satexsw = 0.
-        ob(icmd)%hdsep_in%flo_tile = 0.  
+        ob(icmd)%hdsep_in%flo_tile = 0.
         icmd = ob(icmd)%cmd_next
       enddo
-      
-102   format(i6,11x,i3,8x,i5,5x,1000(f16.4))
-103   format(4i6,2i8,2x,a,35f12.3)      
 
-      
+102   format(i6,11x,i3,8x,i5,5x,1000(f16.4))
+103   format(4i6,2i8,2x,a,35f12.3)
+
+
       return
       end

@@ -1,4 +1,5 @@
       subroutine cal_allo_init
+      use reservoir_seepage_module, only: reset_directional_backwater
 
       use sd_channel_module
       use hru_lte_module
@@ -13,9 +14,9 @@
       use aquifer_module
       use mgt_operations_module
       use conditional_module
-      
+
       implicit none
-      
+
       integer :: nplt
       integer :: icom
       integer :: iauto
@@ -33,11 +34,11 @@
       do iihru = 1, sp_ob%hru
         icom = hru(iihru)%plant_cov
         nplt = pcomdb(icom)%plants_com
-        allocate (pcom_init(iihru)%plg(nplt)) 
-        allocate (pcom_init(iihru)%plm(nplt)) 
-        allocate (pcom_init(iihru)%plstr(nplt)) 
+        allocate (pcom_init(iihru)%plg(nplt))
+        allocate (pcom_init(iihru)%plm(nplt))
+        allocate (pcom_init(iihru)%plstr(nplt))
         allocate (pcom_init(iihru)%plcur(nplt))
-        allocate (pl_mass_init(iihru)%tot(nplt)) 
+        allocate (pl_mass_init(iihru)%tot(nplt))
         allocate (pl_mass_init(iihru)%ab_gr(nplt))
         allocate (pl_mass_init(iihru)%leaf(nplt))
         allocate (pl_mass_init(iihru)%stem(nplt))
@@ -54,15 +55,15 @@
           allocate (pcom_init(iihru)%dtbl(iauto)%days_act(dtbl_lum(id)%acts))
           pcom_init(iihru)%dtbl(iauto)%days_act = 0
         end do
-             
+
         allocate (rsd1_init(iihru)%tot(nplt))
-             
-        nly1 = soil(iihru)%nly + 1                                                                                                         
+
+        nly1 = soil(iihru)%nly + 1
         allocate (soil_init(iihru)%ly(nly1))
         !allocate (soil_init(iihru)%ly(nly1)%rs(nplt))    !bac and pest not allocated
         allocate (soil_init(iihru)%phys(nly1))
       end do
-      
+
       allocate (hlt_init(0:sp_ob%hru_lte))
       allocate (sdch_init(0:sp_ob%chandeg))
 
@@ -76,25 +77,26 @@
         pl_mass_init = pl_mass
         wet = wet_om_init
         bss = 0.
+        call reset_directional_backwater()
       end if
-      
+
       !! initialize hru_lte parameters
       if (sp_ob%hru_lte > 0) then
         hlt_init = hlt
       end if
-      
+
       !! initialize channel lte storage and dimensions
       if (sp_ob%chandeg > 0) then
         sdch_init = sd_ch
         ch_stor = ch_om_water_init
         fp_stor = fp_om_water_init
       end if
-      
+
       !! initialize reservoir storage
       if (sp_ob%res > 0) then
         res = res_om_init
       end if
-      
+
       !! initialize aquifer storage
       if (sp_ob%aqu > 0) then
         aqu_d = aqu_om_init
