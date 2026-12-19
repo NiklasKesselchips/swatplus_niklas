@@ -20,7 +20,94 @@
       type(reservoir_stage_geometry), allocatable, save, private :: stage_geometry(:)
       logical, save, private :: stage_geometry_loaded = .false.
 
+      public :: free_drainage_parameters, free_drainage_geometry
+
+      type :: free_ditch
+        logical :: enabled = .false.
+        real :: length_m=0., width_m=0., side=0., slope=0., roughness=0.
+        real :: bottom_mm=0., hours=0.
+      end type
+      type(free_ditch), allocatable, save :: free_config(:)
+
       contains
+
+      subroutine free_drainage_parameters(jres,nres,enabled,hours,bottom_mm)
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use, intrinsic :: iso_fortran_env, only: iostat_end
+      integer, intent(in) :: jres,nres
+      logical, intent(out) :: enabled
+      real, intent(out) :: hours,bottom_mm
+      integer :: u,ios,rid
+      logical :: exists
+      character(512) :: line
+      real :: v(7)
+      if (.not. allocated(free_config)) then
+        allocate(free_config(nres))
+        inquire(file='ditch_free_drainage.dat',exist=exists)
+        if (exists) then
+          open(newunit=u,file='ditch_free_drainage.dat',status='old',action='read')
+          do
+            read(u,'(a)',iostat=ios) line
+            if (ios == iostat_end) exit
+            if (ios /= 0) error stop 'Error reading ditch_free_drainage.dat'
+            line=adjustl(line)
+            if (len_trim(line)==0) cycle
+            if (line(1:1)=='#') cycle
+            rid=0; v=-1.
+            read(line,*,iostat=ios) rid,v
+            if (ios/=0) error stop 'Invalid free ditch row'
+            if (rid<1.or.rid>nres) error stop 'Invalid free ditch ID'
+            if (free_config(rid)%enabled) error stop 'Duplicate free ditch ID'
+            if (.not.all(ieee_is_finite(v))) error stop 'Nonfinite free ditch input'
+            if (v(1)<=0.or.v(2)<=0.or.v(3)<0.or.v(4)<=0.or.v(5)<=0.or. &
+                v(6)<=0.or.v(7)<=0.or.v(7)>24) error stop 'Invalid free ditch parameters'
+            free_config(rid)=free_ditch(.true.,v(1),v(2),v(3),v(4),v(5),v(6),v(7))
+            write(*,*) "Free drainage configured for reservoir:",rid
+          end do
+          close(u)
+        end if
+      end if
+      enabled=free_config(jres)%enabled
+      hours=free_config(jres)%hours
+      bottom_mm=free_config(jres)%bottom_mm
+      end subroutine
+
+      subroutine free_drainage_geometry(jres,bottom_mm,volume_m3,depth_m,area_ha)
+      integer,intent(in) :: jres
+      real,intent(in) :: bottom_mm,volume_m3
+      real,intent(out) :: depth_m,area_ha
+      real(geom_dp) :: q,lo,hi,h,a,perim,qcalc,b,z,n,s
+      integer :: i
+      depth_m=0.
+      area_ha=0.
+      if (volume_m3<=0.) return
+      b=free_config(jres)%width_m
+      z=free_config(jres)%side
+      n=free_config(jres)%roughness
+      s=free_config(jres)%slope
+      q=real(volume_m3,geom_dp)/(3600._geom_dp*free_config(jres)%hours)
+      lo=0.
+      hi=real(bottom_mm,geom_dp)/1000._geom_dp
+      a=hi*(b+z*hi)
+      perim=b+2._geom_dp*hi*sqrt(1._geom_dp+z*z)
+      qcalc=a*(a/perim)**(2._geom_dp/3._geom_dp)*sqrt(s)/n
+      if (q>qcalc) error stop 'Free drainage: bankfull discharge exceeded'
+      do i=1,60
+        h=(lo+hi)/2.
+        a=h*(b+z*h)
+        perim=b+2.*h*sqrt(1.+z*z)
+        qcalc=a*(a/perim)**(2._geom_dp/3._geom_dp)*sqrt(s)/n
+        if (qcalc<q) then
+          lo=h
+        else
+          hi=h
+        end if
+      end do
+      depth_m=(lo+hi)/2.
+      ! Horizontal projected water area, consistent with legacy seepage convention.
+      area_ha=free_config(jres)%length_m*(b+2.*z*depth_m)/10000.
+      end subroutine
+
 
       subroutine read_reservoir_geometry(nres)
 

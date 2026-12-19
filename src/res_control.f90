@@ -15,7 +15,7 @@
         set_reservoir_backwater_level, reservoir_elevation_offset_mm
       use reservoir_geometry_module, only: &
         apply_reservoir_stage_geometry, &
-        apply_reservoir_surface_area
+        apply_reservoir_surface_area, free_drainage_parameters, free_drainage_geometry
 
       implicit none
 
@@ -53,7 +53,12 @@
       real :: reservoir_bottom_depth_mm
       real :: final_area_ha, final_depth_m, final_bottom_mm, final_surface_mm
       real :: receiver_offset_mm
-      logical :: numerical_no_weir
+      logical :: numerical_no_weir, free_drainage_active
+      real :: fd_depth_m, fd_area_ha, fd_surface_mm, fd_bottom_mm, fd_hours
+      real :: fd_input_bottom_mm, fd_principal_depth, fd_unused_depth
+      real(kind=8) :: fd_residual_m3
+      integer, save :: fd_unit
+      logical, save :: fd_opened = .false.
       real, dimension(:), allocatable :: offered_by_receiver_m3
       real, dimension(:), allocatable :: accepted_by_receiver_m3
       real, dimension(:), allocatable :: raw_offer_by_receiver_m3
@@ -62,6 +67,13 @@
       real, dimension(:), allocatable :: offset_by_receiver_mm
       integer, save :: seep_route_unit = -1
       logical, save :: seep_route_initialized = .false.
+
+      call free_drainage_parameters(jres,ubound(res_ob,1),free_drainage_active,fd_hours,fd_input_bottom_mm)
+      if (free_drainage_active) then
+        if (time%step /= 0) error stop 'Free drainage requires daily routing'
+        if (res_ob(jres)%n_seep_hru <= 0) error stop 'Free drainage requires receiving HRUs'
+        if (res(jres)%flo /= 0.) error stop 'Free drainage requires zero initial/carryover storage'
+      end if
 
       iob = res_ob(jres)%ob
       iwst = ob(iob)%wst
@@ -87,6 +99,7 @@
         idat = res_ob(jres)%props
         ihyd = res_dat(idat)%hyd
         ised = res_dat(idat)%sed
+        if (.not. free_drainage_active) then
         if(time%step == 0) then
           !! determine reservoir outflow
           irel = res_dat(idat)%release
@@ -101,7 +114,27 @@
         endif
 
 
+        end if
+
       !! calculate water balance for day
+      if (free_drainage_active) then
+        !! Use the same vertical datum as the impounded configuration.
+        fd_principal_depth=0.; fd_unused_depth=0.; fd_bottom_mm=-1.
+        call apply_reservoir_stage_geometry(jres,size(res_ob),res_ob(jres)%pvol, &
+          0.,fd_principal_depth,fd_unused_depth,fd_bottom_mm)
+        if (fd_principal_depth<=0. .or. fd_bottom_mm<=0.) error stop 'Free drainage requires stage geometry'
+        if (abs(fd_bottom_mm-fd_input_bottom_mm)>1.) error stop 'Free drainage bottom mismatch (1 mm tolerance)'
+        !! Keep previous prototype rainfall convention for this integration test.
+        res_wat_d(jres)%precip=10.*wst(iwst)%weat%precip*res_ob(jres)%psa
+        res(jres)%flo=res(jres)%flo+res_wat_d(jres)%precip
+        call free_drainage_geometry(jres,fd_bottom_mm,res(jres)%flo,fd_depth_m,fd_area_ha)
+        fd_surface_mm=fd_bottom_mm-1000.*fd_depth_m
+        res_wat_d(jres)%evap=min(res(jres)%flo,max(0., &
+          10.*res_hyd(ihyd)%evrsv*wst(iwst)%weat%pet*fd_area_ha*fd_hours/24.))
+        res(jres)%flo=res(jres)%flo-res_wat_d(jres)%evap
+        seepage_area_ha=fd_area_ha
+        res_wat_d(jres)%seep=max(0.,10.*fd_hours*res_hyd(ihyd)%k*seepage_area_ha)
+      else
       res_wat_d(jres)%evap = 10. * res_hyd(ihyd)%evrsv * wst(iwst)%weat%pet * res_wat_d(jres)%area_ha
       res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * res_wat_d(jres)%area_ha
 
@@ -133,6 +166,8 @@
 
       res_wat_d(jres)%seep = 240. * &
         res_hyd(ihyd)%k * seepage_area_ha
+
+      end if
 
       !! Route reservoir seepage to mapped HRU soils. Reservoirs without
       !! receiving HRUs retain the standard SWAT+ seepage behavior.
@@ -178,6 +213,14 @@
           potential_seep_m3 = 0.
           available_seep_m3 = 0.
 
+          if (free_drainage_active) then
+            principal_water_depth_m=fd_principal_depth
+            current_water_depth_m=fd_depth_m
+            current_area_ha=fd_area_ha
+            water_surface_depth_mm=fd_surface_mm
+            reservoir_bottom_depth_mm=fd_bottom_mm
+            numerical_no_weir=.false.
+          else
           !! Derive the effective reservoir water depth and
           !! wetted interval relative to the adjacent HRU surface.
           !! At principal-spillway storage, the water surface is
@@ -233,6 +276,8 @@
 
           water_surface_depth_mm = reservoir_bottom_depth_mm - &
             1000. * max(0., current_water_depth_m)
+
+          end if
 
           !! Preserve signed elevations; intersect with layers in the soil routines.
           if (numerical_no_weir) then
@@ -356,7 +401,7 @@
         final_bottom_mm = reservoir_bottom_depth_mm
         final_surface_mm = final_bottom_mm
         !! Ignore sub-millilitre numerical residues for the backwater boundary only.
-        if (.not. numerical_no_weir .and. res(jres)%flo > 1.e-6) then
+        if (.not. free_drainage_active .and. .not. numerical_no_weir .and. res(jres)%flo > 1.e-6) then
           if (res_ob(jres)%br1 > 0.) then
             final_area_ha = res_ob(jres)%br1 * res(jres)%flo ** res_ob(jres)%br2
           end if
@@ -369,7 +414,7 @@
         end if
         do ireceiver = 1, res_ob(jres)%n_seep_hru
           ihru = res_ob(jres)%seep_hru(ireceiver)%hru_id
-          if (numerical_no_weir) then
+          if (numerical_no_weir .or. free_drainage_active) then
             call set_reservoir_backwater_level(ihru, 0., 0.)
           else
             receiver_offset_mm=offset_by_receiver_mm(ireceiver)
@@ -439,6 +484,23 @@
 
       end if
 
+        if (free_drainage_active) then
+          !! Release after accepted seepage has been removed and diagnosed.
+          ht2=res(jres)
+          res(jres)=resz
+          fd_residual_m3=real(ht1%flo,8)+real(res_wat_d(jres)%precip,8)- &
+            real(res_wat_d(jres)%evap,8)-real(res_wat_d(jres)%seep,8)-real(ht2%flo,8)
+          if (.not. fd_opened) then
+            open(newunit=fd_unit,file='ditch_free_drainage_day.txt',status='replace',action='write')
+            write(fd_unit,'(a)') 'yr mon day res depth_m wet_area_ha wet_hours bottom_mm '// &
+              'inflow_m3 precip_m3 evap_m3 accepted_seep_m3 outflow_m3 final_storage_m3 residual_m3'
+            fd_opened=.true.
+          end if
+          write(fd_unit,'(4(i0,1x),11(es18.10,1x))') time%yrc,time%mo,time%day_mo,jres, &
+            fd_depth_m,fd_area_ha,fd_hours,fd_bottom_mm,ht1%flo,res_wat_d(jres)%precip, &
+            res_wat_d(jres)%evap,res_wat_d(jres)%seep,ht2%flo,res(jres)%flo,fd_residual_m3
+        end if
+
         !! update surface area
         if (res(jres)%flo > 0.) then
           res_wat_d(jres)%area_ha = res_ob(jres)%br1 * res(jres)%flo ** res_ob(jres)%br2
@@ -452,6 +514,8 @@
           res_ob(jres)%psa, res(jres)%flo, &
           res_wat_d(jres)%area_ha)
 
+        !! Free drainage is a water-quantity-only prototype; no reservoir reactions.
+        if (.not. free_drainage_active) then
         !! subtract sediment leaving from reservoir
         res(jres)%sed = res(jres)%sed - ht2%sed
         res(jres)%sil = res(jres)%sil - ht2%sil
@@ -463,6 +527,8 @@
 
         !! perform reservoir pesticide transformations
         call res_pest (jres)
+
+        end if
 
         !! set values for outflow variables
         ob(icmd)%hd(1) = ht2
@@ -485,6 +551,7 @@
         end if
 
       else
+        if (free_drainage_active) error stop 'Free-drainage reservoir not active; check construction date'
         !! reservoir has not been constructed yet
         ob(icmd)%hd(1) = ob(icmd)%hin
       end if
