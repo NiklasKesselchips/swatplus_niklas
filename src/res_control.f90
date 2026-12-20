@@ -15,7 +15,8 @@
         set_reservoir_backwater_level, reservoir_elevation_offset_mm
       use reservoir_geometry_module, only: &
         apply_reservoir_stage_geometry, &
-        apply_reservoir_surface_area, free_drainage_parameters, free_drainage_geometry
+        apply_reservoir_surface_area, free_drainage_parameters, free_drainage_geometry, &
+        free_channel_hydraulics
 
       implicit none
 
@@ -57,6 +58,16 @@
       real :: fd_depth_m, fd_area_ha, fd_surface_mm, fd_bottom_mm, fd_hours
       real :: fd_input_bottom_mm, fd_principal_depth, fd_unused_depth
       real(kind=8) :: fd_residual_m3
+      integer, save :: fd_mode=0
+      logical, save :: fd_loaded=.false.
+      logical :: fd_exists
+      integer :: fd_cfg,fd_ios
+      real, save :: fd_chk=0.
+      real :: fd_footprint,fd_fraction,fd_start,fd_potential,fd_peak
+      real, allocatable, save :: fixed_rain_area_ha(:)
+      real :: rain_area_ha, rain_input_area
+      integer :: rain_cfg,rain_ios,rain_id
+      logical :: rain_exists
       integer, save :: fd_unit
       logical, save :: fd_opened = .false.
       real, dimension(:), allocatable :: offered_by_receiver_m3
@@ -68,11 +79,39 @@
       integer, save :: seep_route_unit = -1
       logical, save :: seep_route_initialized = .false.
 
+      if (.not. allocated(fixed_rain_area_ha)) then
+        allocate(fixed_rain_area_ha(size(res_ob)))
+        fixed_rain_area_ha=-1.
+        inquire(file='ditch_fixed_rain.dat',exist=rain_exists)
+        if (rain_exists) then
+          open(newunit=rain_cfg,file='ditch_fixed_rain.dat',status='old',action='read')
+          do
+            read(rain_cfg,*,iostat=rain_ios) rain_id,rain_input_area
+            if (rain_ios<0) exit
+            if (rain_ios/=0) error stop 'Invalid fixed ditch rainfall record'
+            if (rain_id<1.or.rain_id>size(res_ob)) error stop 'Invalid fixed ditch rainfall ID'
+            if (rain_input_area<=0.or.fixed_rain_area_ha(rain_id)>=0) error stop 'Invalid fixed ditch rainfall area'
+            fixed_rain_area_ha(rain_id)=rain_input_area
+          end do
+          close(rain_cfg)
+        end if
+      end if
       call free_drainage_parameters(jres,ubound(res_ob,1),free_drainage_active,fd_hours,fd_input_bottom_mm)
       if (free_drainage_active) then
+        if (.not. fd_loaded) then
+          inquire(file='fd_channel_test.dat',exist=fd_exists)
+          if (fd_exists) then
+            open(newunit=fd_cfg,file='fd_channel_test.dat',status='old',action='read')
+            read(fd_cfg,*,iostat=fd_ios) fd_mode,fd_chk
+            close(fd_cfg)
+            if (fd_ios/=0.or.fd_mode<1.or.fd_mode>3.or.fd_chk<0.) error stop 'Invalid FD channel test'
+          end if
+          fd_loaded=.true.
+        end if
         if (time%step /= 0) error stop 'Free drainage requires daily routing'
         if (res_ob(jres)%n_seep_hru <= 0) error stop 'Free drainage requires receiving HRUs'
-        if (res(jres)%flo /= 0.) error stop 'Free drainage requires zero initial/carryover storage'
+        if (fd_mode==0.and.res(jres)%flo/=0.) error stop 'Free drainage requires zero initial/carryover storage'
+        fd_start=res(jres)%flo
       end if
 
       iob = res_ob(jres)%ob
@@ -124,8 +163,24 @@
           0.,fd_principal_depth,fd_unused_depth,fd_bottom_mm)
         if (fd_principal_depth<=0. .or. fd_bottom_mm<=0.) error stop 'Free drainage requires stage geometry'
         if (abs(fd_bottom_mm-fd_input_bottom_mm)>1.) error stop 'Free drainage bottom mismatch (1 mm tolerance)'
+        if (fd_mode>0) then
+          call free_channel_hydraulics(jres,fd_bottom_mm,ht1%flo,fd_mode==3, &
+            fd_depth_m,fd_peak,fd_area_ha,fd_footprint,fd_fraction)
+          fd_fraction=min(1.,max(0.,bsn_prm%scoef*fd_fraction))
+          fd_hours=1.5
+          fd_surface_mm=fd_bottom_mm-1000.*fd_depth_m
+          rain_area_ha=fd_footprint
+          if (fixed_rain_area_ha(jres)>0.) rain_area_ha=fixed_rain_area_ha(jres)
+          res_wat_d(jres)%precip=10.*wst(iwst)%weat%precip*rain_area_ha
+          res(jres)%flo=res(jres)%flo+res_wat_d(jres)%precip
+          res_wat_d(jres)%seep=max(0.,10.*fd_chk*fd_footprint)
+          res_wat_d(jres)%evap=0.
+          fd_potential=res_wat_d(jres)%seep
+        else
         !! Keep previous prototype rainfall convention for this integration test.
-        res_wat_d(jres)%precip=10.*wst(iwst)%weat%precip*res_ob(jres)%psa
+        rain_area_ha=res_ob(jres)%psa
+        if (fixed_rain_area_ha(jres)>0.) rain_area_ha=fixed_rain_area_ha(jres)
+        res_wat_d(jres)%precip=10.*wst(iwst)%weat%precip*rain_area_ha
         res(jres)%flo=res(jres)%flo+res_wat_d(jres)%precip
         call free_drainage_geometry(jres,fd_bottom_mm,res(jres)%flo,fd_depth_m,fd_area_ha)
         fd_surface_mm=fd_bottom_mm-1000.*fd_depth_m
@@ -134,9 +189,12 @@
         res(jres)%flo=res(jres)%flo-res_wat_d(jres)%evap
         seepage_area_ha=fd_area_ha
         res_wat_d(jres)%seep=max(0.,10.*fd_hours*res_hyd(ihyd)%k*seepage_area_ha)
+        end if
       else
       res_wat_d(jres)%evap = 10. * res_hyd(ihyd)%evrsv * wst(iwst)%weat%pet * res_wat_d(jres)%area_ha
-      res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * res_wat_d(jres)%area_ha
+      rain_area_ha=res_wat_d(jres)%area_ha
+      if (fixed_rain_area_ha(jres)>0.) rain_area_ha=fixed_rain_area_ha(jres)
+      res_wat_d(jres)%precip = 10. * wst(iwst)%weat%precip * rain_area_ha
 
       !! add precip to reservoir storage
       res(jres)%flo = res(jres)%flo + res_wat_d(jres)%precip
@@ -171,7 +229,7 @@
 
       !! Route reservoir seepage to mapped HRU soils. Reservoirs without
       !! receiving HRUs retain the standard SWAT+ seepage behavior.
-      if (res_ob(jres)%n_seep_hru > 0) then
+      if (res_ob(jres)%n_seep_hru > 0 .and. .not.(free_drainage_active.and.fd_mode==1)) then
 
         !! Open routing output once per simulation run.
         if (.not. seep_route_initialized) then
@@ -486,19 +544,32 @@
 
         if (free_drainage_active) then
           !! Release after accepted seepage has been removed and diagnosed.
-          ht2=res(jres)
-          res(jres)=resz
-          fd_residual_m3=real(ht1%flo,8)+real(res_wat_d(jres)%precip,8)- &
-            real(res_wat_d(jres)%evap,8)-real(res_wat_d(jres)%seep,8)-real(ht2%flo,8)
+          if (fd_mode>0) then
+            res_wat_d(jres)%evap=min(res(jres)%flo,max(0., &
+              10.*bsn_prm%evrch*wst(iwst)%weat%pet*fd_footprint))
+            res(jres)%flo=res(jres)%flo-res_wat_d(jres)%evap
+            ht2=fd_fraction*res(jres)
+            res(jres)=(1.-fd_fraction)*res(jres)
+          else
+            ht2=res(jres)
+            res(jres)=resz
+          end if
+          fd_residual_m3=real(fd_start,8)+real(ht1%flo,8)+real(res_wat_d(jres)%precip,8)- &
+            real(res_wat_d(jres)%evap,8)-real(res_wat_d(jres)%seep,8)-real(ht2%flo,8)-real(res(jres)%flo,8)
           if (.not. fd_opened) then
             open(newunit=fd_unit,file='ditch_free_drainage_day.txt',status='replace',action='write')
             write(fd_unit,'(a)') 'yr mon day res depth_m wet_area_ha wet_hours bottom_mm '// &
-              'inflow_m3 precip_m3 evap_m3 accepted_seep_m3 outflow_m3 final_storage_m3 residual_m3'
+              'inflow_m3 precip_m3 evap_m3 accepted_seep_m3 outflow_m3 final_storage_m3 residual_m3 '// &
+              'start_storage_m3 footprint_ha base_potential_m3 peak_depth_m rain_area_ha'
             fd_opened=.true.
           end if
-          write(fd_unit,'(4(i0,1x),11(es18.10,1x))') time%yrc,time%mo,time%day_mo,jres, &
+          if (fd_mode==0) then
+            fd_footprint=0.; fd_potential=0.; fd_peak=fd_depth_m
+          end if
+          write(fd_unit,'(4(i0,1x),16(es18.10,1x))') time%yrc,time%mo,time%day_mo,jres, &
             fd_depth_m,fd_area_ha,fd_hours,fd_bottom_mm,ht1%flo,res_wat_d(jres)%precip, &
-            res_wat_d(jres)%evap,res_wat_d(jres)%seep,ht2%flo,res(jres)%flo,fd_residual_m3
+            res_wat_d(jres)%evap,res_wat_d(jres)%seep,ht2%flo,res(jres)%flo,fd_residual_m3, &
+            fd_start,fd_footprint,fd_potential,fd_peak,rain_area_ha
         end if
 
         !! update surface area

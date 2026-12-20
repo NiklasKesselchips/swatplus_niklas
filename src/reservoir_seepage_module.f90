@@ -510,6 +510,10 @@
         water_surface_depth_mm, reservoir_bottom_depth_mm) &
         result(accepted_m3)
 
+      use time_module, only: time
+      integer, save :: audit_unit
+      logical, save :: audit_open=.false.
+      real :: full_capacity_mm, full_contact_mm
       integer, intent(in) :: ihru
       real, intent(in) :: offered_m3
       real, intent(in) :: water_surface_depth_mm
@@ -609,6 +613,21 @@
 
       end do
 
+      full_capacity_mm=0.
+      full_contact_mm=0.
+      do ly=1,nly
+        if (contact_mm(ly)>0.) then
+          full_capacity_mm=full_capacity_mm+max(0.,soil(ihru)%phys(ly)%ul-soil(ihru)%phys(ly)%st)
+          full_contact_mm=full_contact_mm+soil(ihru)%phys(ly)%thick
+        end if
+      end do
+      if (.not.audit_open) then
+        open(newunit=audit_unit,file='capacity_audit.txt',status='replace',action='write')
+        write(audit_unit,'(a)') 'yr mon day hru offered_m3 overlap_capacity_m3 full_capacity_m3 contact_mm full_thickness_mm'
+        audit_open=.true.
+      end if
+      write(audit_unit,'(4(i0,1x),5(es18.10,1x))') time%yrc,time%mo,time%day_mo,ihru,offered_m3, &
+        sum(capacity_mm)*area_conversion,full_capacity_mm*area_conversion,sum(contact_mm),full_contact_mm
       if (sum(contact_mm) <= 0.) then
         deallocate(contact_mm)
         deallocate(capacity_mm)

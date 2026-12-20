@@ -20,7 +20,7 @@
       type(reservoir_stage_geometry), allocatable, save, private :: stage_geometry(:)
       logical, save, private :: stage_geometry_loaded = .false.
 
-      public :: free_drainage_parameters, free_drainage_geometry
+      public :: free_drainage_parameters, free_drainage_geometry, free_channel_hydraulics
 
       type :: free_ditch
         logical :: enabled = .false.
@@ -108,6 +108,57 @@
       area_ha=free_config(jres)%length_m*(b+2.*z*depth_m)/10000.
       end subroutine
 
+
+      subroutine free_channel_hydraulics(jres,bottom_mm,inflow_m3,use_peak, &
+          depth_m,peak_depth_m,wet_area_ha,footprint_ha,route_fraction)
+      integer,intent(in) :: jres
+      real,intent(in) :: bottom_mm,inflow_m3
+      logical,intent(in) :: use_peak
+      real,intent(out) :: depth_m,peak_depth_m,wet_area_ha,footprint_ha,route_fraction
+      real(geom_dp) :: b,z,n,s,l,qpeak,a,v,ttravel
+      b=free_config(jres)%width_m
+      z=free_config(jres)%side
+      n=free_config(jres)%roughness
+      s=free_config(jres)%slope
+      l=free_config(jres)%length_m
+      footprint_ha=l*b/10000.
+      qpeak=2._geom_dp*max(0.,inflow_m3)/5400._geom_dp
+      peak_depth_m=solve_depth(qpeak)
+      if (use_peak) then
+        depth_m=peak_depth_m
+      else
+        depth_m=solve_depth(qpeak/2._geom_dp)
+      end if
+      wet_area_ha=0.
+      if (depth_m>0.) wet_area_ha=l*(b+2.*z*depth_m)/10000.
+      v=0.001_geom_dp
+      a=peak_depth_m*(b+z*peak_depth_m)
+      if (a>1.e-4_geom_dp.and.inflow_m3>1.e-4) v=qpeak/a
+      ttravel=l/(3600._geom_dp*v)
+      route_fraction=24._geom_dp/(24._geom_dp+ttravel)
+      contains
+      real function solve_depth(q) result(depth)
+      real(geom_dp),intent(in) :: q
+      real(geom_dp) :: lo,hi,h,ac,perim,qcalc
+      integer :: i
+      depth=0.
+      if (q<=0.) return
+      lo=0.; hi=bottom_mm/1000._geom_dp
+      ac=hi*(b+z*hi); perim=b+2.*hi*sqrt(1.+z*z)
+      if (q>ac*(ac/perim)**(2._geom_dp/3._geom_dp)*sqrt(s)/n) &
+        error stop 'Channel-like test: bankfull exceeded'
+      do i=1,60
+        h=(lo+hi)/2.; ac=h*(b+z*h); perim=b+2.*h*sqrt(1.+z*z)
+        qcalc=ac*(ac/perim)**(2._geom_dp/3._geom_dp)*sqrt(s)/n
+        if (qcalc<q) then
+          lo=h
+        else
+          hi=h
+        end if
+      end do
+      depth=(lo+hi)/2.
+      end function
+      end subroutine
 
       subroutine read_reservoir_geometry(nres)
 
