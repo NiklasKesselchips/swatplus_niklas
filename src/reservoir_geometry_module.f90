@@ -21,6 +21,8 @@
       logical, save, private :: stage_geometry_loaded = .false.
 
       public :: free_drainage_parameters, free_drainage_geometry, free_channel_hydraulics
+      !! Global effective free-ditch seepage coefficient from hard calibration.
+      real, public, save :: independent_ditch_chk = -1.
 
       type :: free_ditch
         logical :: enabled = .false.

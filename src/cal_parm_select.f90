@@ -20,6 +20,8 @@
 !!    ~ ~ ~ ~ ~ ~ END SPECIFICATIONS ~ ~ ~ ~ ~ ~
       
       use basin_module
+      use reservoir_geometry_module, only: independent_ditch_chk
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use channel_data_module 
       use reservoir_data_module
       use hru_module, only : hru, isol, cn2, brt, tconc
@@ -58,6 +60,13 @@
       real :: rock                                          !                | 
 
       select case (chg_parm)
+
+      case ("k_ditch")
+        if (chg_typ /= "absval" .or. ielem /= 1) error stop 'k_ditch requires global absval'
+        if (.not. ieee_is_finite(chg_val)) error stop 'Nonfinite k_ditch'
+        if (chg_val < 0. .or. chg_val < absmin .or. chg_val > absmax) &
+          error stop 'k_ditch outside calibration bounds'
+        independent_ditch_chk = chg_val
 
       case ("cn2")
         cn2(ielem) = chg_par (cn2(ielem), ielem, chg_typ, chg_val, absmin, absmax, num_db)

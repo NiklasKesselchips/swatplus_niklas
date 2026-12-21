@@ -8,6 +8,8 @@
       use hydrograph_module
       use conditional_module
       use water_body_module
+      use sd_channel_module, only: sd_ch
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use reservoir_seepage_module, only : &
         store_reservoir_seepage_in_hru, &
         contacted_soil_saturation, &
@@ -16,7 +18,7 @@
       use reservoir_geometry_module, only: &
         apply_reservoir_stage_geometry, &
         apply_reservoir_surface_area, free_drainage_parameters, free_drainage_geometry, &
-        free_channel_hydraulics
+        free_channel_hydraulics, independent_ditch_chk
 
       implicit none
 
@@ -63,6 +65,10 @@
       logical :: fd_exists
       integer :: fd_cfg,fd_ios
       real, save :: fd_chk=0.
+      logical, save :: fd_shared_chk=.false., fd_shared_reported=.false.
+      logical, save :: fd_independent_chk=.false., fd_independent_reported=.false.
+      character(len=64) :: fd_chk_token
+      integer :: fd_ch
       real :: fd_footprint,fd_fraction,fd_start,fd_potential,fd_peak
       real, allocatable, save :: fixed_rain_area_ha(:)
       real :: rain_area_ha, rain_input_area
@@ -102,11 +108,48 @@
           inquire(file='fd_channel_test.dat',exist=fd_exists)
           if (fd_exists) then
             open(newunit=fd_cfg,file='fd_channel_test.dat',status='old',action='read')
-            read(fd_cfg,*,iostat=fd_ios) fd_mode,fd_chk
+            read(fd_cfg,*,iostat=fd_ios) fd_mode,fd_chk_token
             close(fd_cfg)
-            if (fd_ios/=0.or.fd_mode<1.or.fd_mode>3.or.fd_chk<0.) error stop 'Invalid FD channel test'
+            if (fd_ios/=0.or.fd_mode<1.or.fd_mode>3) error stop 'Invalid FD channel test'
+            fd_shared_chk=(fd_chk_token=='shared_chk')
+            fd_independent_chk=(fd_chk_token=='independent_chk')
+            if (.not. fd_shared_chk .and. .not. fd_independent_chk) then
+              read(fd_chk_token,*,iostat=fd_ios) fd_chk
+              if (fd_ios/=0) error stop 'FD conductivity must be numeric, shared_chk or independent_chk'
+              if (.not. ieee_is_finite(fd_chk).or.fd_chk<0.) error stop 'Invalid FD conductivity'
+            end if
           end if
           fd_loaded=.true.
+        end if
+        !! Use the effective channel conductivity AFTER SWAT+ applies calibration.
+        !! This option requires one common conductivity across all standard channels.
+        if (fd_shared_chk) then
+          if (.not. allocated(sd_ch)) error stop 'shared_chk requires standard channels'
+          if (sp_ob%chandeg<1) error stop 'shared_chk requires at least one standard channel'
+          fd_chk=sd_ch(1)%chk
+          if (.not. ieee_is_finite(fd_chk).or.fd_chk<0.) error stop 'Invalid shared channel conductivity'
+          do fd_ch=1,sp_ob%chandeg
+            if (.not. ieee_is_finite(sd_ch(fd_ch)%chk).or.sd_ch(fd_ch)%chk<0.) &
+              error stop 'Invalid standard channel conductivity'
+            if (abs(sd_ch(fd_ch)%chk-fd_chk)>1.e-6*max(1.,abs(fd_chk))) &
+              error stop 'shared_chk requires uniform standard channel conductivity'
+          end do
+          if (.not. fd_shared_reported) then
+            write(*,'(a,g0)') 'FD shared_chk = ',fd_chk
+            fd_shared_reported=.true.
+          end if
+        end if
+        !! Independent mode uses the native calibration value, not any standard channel.
+        if (fd_independent_chk) then
+          fd_chk=independent_ditch_chk
+          if (.not. ieee_is_finite(fd_chk).or.fd_chk<0.) &
+            error stop 'independent_chk requires global k_ditch absval in calibration.cal'
+          if (.not. fd_independent_reported) then
+            write(*,'(a,g0)') 'FD independent_chk (k_ditch) = ',fd_chk
+            fd_independent_reported=.true.
+          end if
+        else if (independent_ditch_chk>=0.) then
+          error stop 'k_ditch calibration requires independent_chk mode for free drainage'
         end if
         if (time%step /= 0) error stop 'Free drainage requires daily routing'
         if (res_ob(jres)%n_seep_hru <= 0) error stop 'Free drainage requires receiving HRUs'

@@ -44,6 +44,9 @@
       integer :: nconds                                   !none       |counter
       integer :: icond                                    !none       |counter
       
+      logical :: ditch_cal_seen
+
+      ditch_cal_seen = .false.
       imax = 0
       mcal = 0
         
@@ -85,6 +88,20 @@
             end if
           end do
           
+          !! One basin-wide absolute calibration parameter.
+          if (cal_upd(i)%name == "k_ditch") then
+            if (ditch_cal_seen) error stop 'Duplicate k_ditch calibration entry'
+            ditch_cal_seen = .true.
+            if (cal_upd(i)%num_db == 0) error stop 'Register k_ditch in cal_parms.cal'
+            if (cal_parms(cal_upd(i)%num_db)%ob_typ /= "bsn") error stop 'k_ditch must have bsn object type'
+            if (cal_upd(i)%chg_typ /= "absval" .or. nspu /= 0 .or. cal_upd(i)%conds /= 0) &
+              error stop 'k_ditch requires global absval without conditions'
+            if (cal_upd(i)%lyr1 /= 0 .or. cal_upd(i)%lyr2 /= 0 .or. &
+                cal_upd(i)%year1 /= 0 .or. cal_upd(i)%year2 /= 0 .or. &
+                cal_upd(i)%day1 /= 0 .or. cal_upd(i)%day2 /= 0) &
+              error stop 'k_ditch does not support layer or time restrictions'
+          end if
+
           !! allocate and read the conditions
           nconds = cal_upd(i)%conds
           if (nconds > 0) then
